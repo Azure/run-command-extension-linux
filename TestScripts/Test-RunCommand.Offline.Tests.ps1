@@ -69,6 +69,36 @@ try {
         if (-not $failed) { throw 'Invalid action response was accepted.' }
         $passed++
     }
+    Assert-TestSelection @('*')
+    Assert-TestSelection @('go-*', 'action-*')
+    Assert-TestSelection @('go-errorutil')
+    foreach ($selectors in @(@('handler-*'), @('action-*', 'missing-test'))) {
+        $failed = $false
+        try { Assert-TestSelection $selectors }
+        catch { $failed = $true }
+        if (-not $failed) { throw 'Unsupported test selector was accepted.' }
+        $passed++
+    }
+    $script:CompiledPackages = [Collections.Generic.List[string]]::new()
+    function Invoke-Native {
+        param([string] $Executable, [string[]] $Arguments, [string] $Activity)
+        if ($Executable -ne 'go') { throw 'Unexpected build tool.' }
+        if ($Arguments[0] -eq 'test') { $script:CompiledPackages.Add($Arguments[-1]) }
+        $outputIndex = [Array]::IndexOf($Arguments, '-o')
+        if ($outputIndex -lt 0) { throw 'Build output path is missing.' }
+        [IO.File]::WriteAllBytes($Arguments[$outputIndex + 1], [byte[]]@(0))
+        return @{ ExitCode = 0; StdOut = ''; StdErr = '' }
+    }
+    Build-RunCommand (Split-Path -Parent $PSScriptRoot)
+    if ($script:CompiledPackages.Count -ne 6 -or '.\pkg\errorutil' -notin $script:CompiledPackages) {
+        throw 'Not all first-party Go unit test packages were built.'
+    }
+    foreach ($path in @('go-tests\main\cmds.go', 'go-tests\pkg\errorutil\codes.go', 'go-tests\pkg\download\tests', 'go-tests.zip')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $script:OutputDirectory $path))) {
+            throw "Unit test bundle is missing $path."
+        }
+    }
+    $passed++
     Write-Host "All $passed offline PowerShell checks passed."
 }
 finally { Remove-Item -LiteralPath $script:PrivateDirectory -Recurse -Force }

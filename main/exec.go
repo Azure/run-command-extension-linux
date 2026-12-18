@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/pkg/errors"
 )
 
@@ -30,10 +31,10 @@ func Exec(cmd, workdir string, stdout, stderr io.WriteCloser) (int, error) {
 	if ok {
 		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
 			code := status.ExitStatus()
-			return code, fmt.Errorf("command terminated with exit status=%d", code)
+			return code, errorutil.Ensure(errorutil.CommandExit, fmt.Errorf("command terminated with exit status=%d", code))
 		}
 	}
-	return 0, errors.Wrapf(err, "failed to execute command")
+	return 0, errorutil.Ensure(errorutil.StartCommand, errors.Wrapf(err, "failed to execute command"))
 }
 
 // ExecCmdInDir executes the given command in given directory and saves output
@@ -47,11 +48,11 @@ func ExecCmdInDir(cmd, workdir string) error {
 
 	outF, err := os.OpenFile(outFn, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
-		return errors.Wrapf(err, "failed to open stdout file")
+		return errorutil.Ensure(errorutil.OpenStdout, errors.Wrapf(err, "failed to open stdout file"))
 	}
 	errF, err := os.OpenFile(errFn, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
-		return errors.Wrapf(err, "failed to open stderr file")
+		return errorutil.Ensure(errorutil.OpenStderr, errors.Wrapf(err, "failed to open stderr file"))
 	}
 
 	_, err = Exec(cmd, workdir, outF, errF)

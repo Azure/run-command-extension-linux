@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/Azure/run-command-extension-linux/pkg/seqnum"
 	"github.com/go-kit/kit/log"
 	"github.com/pkg/errors"
@@ -38,6 +39,9 @@ const (
 )
 
 var (
+	createDataDirectory = os.MkdirAll
+	removeDataDirectory = os.RemoveAll
+
 	telemetry = sendTelemetry(newTelemetryEventSender(), fullName, Version)
 
 	cmdInstall   = cmd{install, "Install", false, nil, 52}
@@ -59,8 +63,8 @@ func noop(ctx *log.Context, h HandlerEnvironment, seqNum int) (string, error) {
 }
 
 func install(ctx *log.Context, h HandlerEnvironment, seqNum int) (string, error) {
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
-		return "", errors.Wrap(err, "failed to create data dir")
+	if err := createDataDirectory(dataDir, 0755); err != nil {
+		return "", errorutil.Ensure(errorutil.CreateDataDirectory, errors.Wrap(err, "failed to create data dir"))
 	}
 
 	// If the file mrseq does not exists it is for two possible reasons.
@@ -114,8 +118,8 @@ func uninstall(ctx *log.Context, h HandlerEnvironment, seqNum int) (string, erro
 	{ // a new context scope with path
 		ctx = ctx.With("path", dataDir)
 		ctx.Log("event", "removing data dir", "path", dataDir)
-		if err := os.RemoveAll(dataDir); err != nil {
-			return "", errors.Wrap(err, "failed to delete data dir")
+		if err := removeDataDirectory(dataDir); err != nil {
+			return "", errorutil.Ensure(errorutil.RemoveDataDirectory, errors.Wrap(err, "failed to delete data dir"))
 		}
 		ctx.Log("event", "removed data dir")
 	}
@@ -202,7 +206,7 @@ func checkAndSaveSeqNum(ctx log.Logger, seq int, mrseqPath string) (shouldExit b
 	ctx.Log("event", "comparing seqnum", "path", mrseqPath)
 	smaller, err := seqnum.IsSmallerThan(mrseqPath, seq)
 	if err != nil {
-		return false, errors.Wrap(err, "failed to check sequence number")
+		return false, errorutil.Ensure(errorutil.ReadSequence, errors.Wrap(err, "failed to check sequence number"))
 	}
 	if !smaller {
 		// stored sequence number is equals or greater than the current
@@ -210,7 +214,7 @@ func checkAndSaveSeqNum(ctx log.Logger, seq int, mrseqPath string) (shouldExit b
 		return true, nil
 	}
 	if err := seqnum.Set(mrseqPath, seq); err != nil {
-		return false, errors.Wrap(err, "failed to save the sequence number")
+		return false, errorutil.Ensure(errorutil.SaveSequence, errors.Wrap(err, "failed to save the sequence number"))
 	}
 	ctx.Log("event", "seqnum saved", "path", mrseqPath)
 	return false, nil
@@ -223,7 +227,7 @@ func downloadFiles(ctx *log.Context, dir string, cfg handlerSettings) error {
 	// - create the directory if missing
 	ctx.Log("event", "creating output directory", "path", dir)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return errors.Wrap(err, "failed to prepare output directory")
+		return errorutil.Ensure(errorutil.CreateOutputDirectory, errors.Wrap(err, "failed to prepare output directory"))
 	}
 	ctx.Log("event", "created output directory")
 
@@ -304,7 +308,7 @@ func runCmd(ctx log.Logger, dir string, cfg handlerSettings) (err error) {
 
 func writeTempScript(script, dir string, skipDosToUnix bool) (string, string, error) {
 	if len(script) > maxScriptSize {
-		return "", "", fmt.Errorf("The script's length (%d) exceeded the maximum allowed length of %d!", len(script), maxScriptSize)
+		return "", "", errorutil.Ensure(errorutil.ScriptTooLarge, fmt.Errorf("The script's length (%d) exceeded the maximum allowed length of %d!", len(script), maxScriptSize))
 	}
 
 	s, info, err := decodeScript(script)
@@ -315,7 +319,7 @@ func writeTempScript(script, dir string, skipDosToUnix bool) (string, string, er
 	cmd := fmt.Sprintf("%s/script.sh", dir)
 	f, err := os.OpenFile(cmd, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0500)
 	if err != nil {
-		return "", "", errors.Wrap(err, "failed to write script.sh")
+		return "", "", errorutil.Ensure(errorutil.CreateScriptFile, errors.Wrap(err, "failed to write script.sh"))
 	}
 
 	f.WriteString(s)
@@ -337,7 +341,7 @@ func decodeScript(script string) (string, string, error) {
 	// scripts must be base64 encoded
 	s, err := base64.StdEncoding.DecodeString(script)
 	if err != nil {
-		return "", "", errors.Wrap(err, "failed to base64 decode script")
+		return "", "", errorutil.Ensure(errorutil.InvalidScriptBase64, errors.Wrap(err, "failed to base64 decode script"))
 	}
 
 	// scripts may be gzip'ed
@@ -351,7 +355,7 @@ func decodeScript(script string) (string, string, error) {
 
 	n, err := io.Copy(w, r)
 	if err != nil {
-		return "", "", errors.Wrap(err, "failed to decompress script")
+		return "", "", errorutil.Ensure(errorutil.DecompressScript, errors.Wrap(err, "failed to decompress script"))
 	}
 
 	w.Flush()

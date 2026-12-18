@@ -9,12 +9,15 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/pkg/errors"
 )
 
 const (
 	settingsFileSuffix = ".settings"
 )
+
+var runSettingsCommand = (*exec.Cmd).Run
 
 type handlerSettingsFile struct {
 	RuntimeSettings []struct {
@@ -44,13 +47,13 @@ func settingsPath(configFolder string) (string, error) {
 func ReadSettings(configFilePath string) (public, protected map[string]interface{}, _ error) {
 	hs, err := parseHandlerSettingsFile(configFilePath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error parsing settings file: %v", err)
+		return nil, nil, errors.Wrap(err, "error parsing settings file")
 	}
 
 	public = hs.PublicSettings
 	configFolder := filepath.Dir(configFilePath)
 	if err := unmarshalProtectedSettings(configFolder, hs, &protected); err != nil {
-		return nil, nil, fmt.Errorf("failed to parse protected settings: %v", err)
+		return nil, nil, errors.Wrap(err, "failed to parse protected settings")
 	}
 	return public, protected, nil
 }
@@ -60,10 +63,10 @@ func ReadSettings(configFilePath string) (public, protected map[string]interface
 // (of struct types that contain structured fields for settings).
 func UnmarshalHandlerSettings(publicSettings, protectedSettings map[string]interface{}, publicV, protectedV interface{}) error {
 	if err := unmarshalSettings(publicSettings, &publicV); err != nil {
-		return fmt.Errorf("failed to unmarshal public settings: %v", err)
+		return errorutil.Ensure(errorutil.UnmarshalPublicSettings, fmt.Errorf("failed to unmarshal public settings: %v", err))
 	}
 	if err := unmarshalSettings(protectedSettings, &protectedV); err != nil {
-		return fmt.Errorf("failed to unmarshal protected settings: %v", err)
+		return errorutil.Ensure(errorutil.UnmarshalProtectedSettings, fmt.Errorf("failed to unmarshal protected settings: %v", err))
 	}
 	return nil
 }
@@ -86,7 +89,7 @@ func unmarshalSettings(in interface{}, v interface{}) error {
 func parseHandlerSettingsFile(path string) (h handlerSettingsCommon, _ error) {
 	b, err := ioutil.ReadFile(path)
 	if err != nil {
-		return h, fmt.Errorf("Error reading %s: %v", path, err)
+		return h, errorutil.Ensure(errorutil.ReadSettingsFile, fmt.Errorf("Error reading %s: %v", path, err))
 	}
 	if len(b) == 0 { // if no config is specified, we get an empty file
 		return h, nil
@@ -94,10 +97,10 @@ func parseHandlerSettingsFile(path string) (h handlerSettingsCommon, _ error) {
 
 	var f handlerSettingsFile
 	if err := json.Unmarshal(b, &f); err != nil {
-		return h, fmt.Errorf("error parsing json: %v", err)
+		return h, errorutil.Ensure(errorutil.InvalidSettingsJSON, fmt.Errorf("error parsing json: %v", err))
 	}
 	if len(f.RuntimeSettings) != 1 {
-		return h, fmt.Errorf("wrong runtimeSettings count. expected:1, got:%d", len(f.RuntimeSettings))
+		return h, errorutil.Ensure(errorutil.InvalidRuntimeSettingsCount, fmt.Errorf("wrong runtimeSettings count. expected:1, got:%d", len(f.RuntimeSettings)))
 	}
 	return f.RuntimeSettings[0].HandlerSettings, nil
 }
@@ -110,12 +113,12 @@ func unmarshalProtectedSettings(configFolder string, hs handlerSettingsCommon, v
 		return nil
 	}
 	if hs.SettingsCertThumbprint == "" {
-		return errors.New("HandlerSettings has protected settings but no cert thumbprint")
+		return errorutil.Ensure(errorutil.MissingCertificateThumbprint, errors.New("HandlerSettings has protected settings but no cert thumbprint"))
 	}
 
 	decoded, err := base64.StdEncoding.DecodeString(hs.ProtectedSettingsBase64)
 	if err != nil {
-		return fmt.Errorf("failed to decode base64: %v", err)
+		return errorutil.Ensure(errorutil.InvalidProtectedSettingsBase64, fmt.Errorf("failed to decode base64: %v", err))
 	}
 
 	// go two levels up where certs are placed (/var/lib/waagent)
@@ -135,7 +138,7 @@ func unmarshalProtectedSettings(configFolder string, hs handlerSettingsCommon, v
 	cmd.Stderr = &bErr
 
 	//back up smime command in case cms fails
-	if err := cmd.Run(); err != nil {
+	if err := runSettingsCommand(cmd); err != nil {
 		errMsg = fmt.Errorf("decrypting protected settings with cms command failed: error=%v stderr=%s \n now decrypting with smime command", err, bErr.String())
 		cmd = exec.Command("openssl", "smime", "-inform", "DER", "-decrypt", "-recip", crt, "-inkey", prv)
 		cmd.Stdin = bytes.NewReader(decoded)
@@ -143,14 +146,14 @@ func unmarshalProtectedSettings(configFolder string, hs handlerSettingsCommon, v
 		bErr.Reset()
 		cmd.Stdout = &bOut
 		cmd.Stderr = &bErr
-		if err := cmd.Run(); err != nil {
-			return errors.Wrapf(errMsg, "decrypting protected settings with smime command failed: error=%v stderr=%s", err, bErr.String())
+		if err := runSettingsCommand(cmd); err != nil {
+			return errorutil.Ensure(errorutil.DecryptProtectedSettings, errors.Wrapf(errMsg, "decrypting protected settings with smime command failed: error=%v stderr=%s", err, bErr.String()))
 		}
 	}
 
 	// decrypted: json object for protected settings
 	if err := json.Unmarshal(bOut.Bytes(), &v); err != nil {
-		return fmt.Errorf("failed to unmarshal decrypted settings json: %v", err)
+		return errorutil.Ensure(errorutil.InvalidDecryptedSettingsJSON, fmt.Errorf("failed to unmarshal decrypted settings json: %v", err))
 	}
 	return nil
 }

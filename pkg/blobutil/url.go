@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/pkg/errors"
 )
 
@@ -31,30 +32,30 @@ type AzureBlobRef struct {
 func ParseBlobURL(blobURL string) (v AzureBlobRef, err error) {
 	u, err := url.Parse(blobURL)
 	if err != nil {
-		return v, errors.Wrapf(err, "cannot parse URL: %q", blobURL)
+		return v, errorutil.Ensure(errorutil.InvalidBlobURL, errors.Wrapf(err, "cannot parse URL: %q", blobURL))
 	}
 	v.Scheme = strings.ToLower(u.Scheme)
 	if v.Scheme != "http" && v.Scheme != "https" {
-		return v, fmt.Errorf("unsupported scheme in URL: %q", blobURL)
+		return v, errorutil.Ensure(errorutil.UnsupportedBlobScheme, fmt.Errorf("unsupported scheme in URL: %q", blobURL))
 	}
 
 	hostParts := strings.Split(u.Host, ".") // {account}.blob.{storageBase}
 	if len(hostParts) < 3 {
-		return v, fmt.Errorf("cannot parse azure blob URL: %q", blobURL)
+		return v, errorutil.Ensure(errorutil.InvalidBlobHost, fmt.Errorf("cannot parse azure blob URL: %q", blobURL))
 	}
 	if strings.ToLower(hostParts[1]) != "blob" {
-		return v, fmt.Errorf("blob host not in *.blob.* format: %q", blobURL)
+		return v, errorutil.Ensure(errorutil.InvalidBlobHostFormat, fmt.Errorf("blob host not in *.blob.* format: %q", blobURL))
 	}
 
 	v.StorageBase = strings.Join(hostParts[2:], ".") // glue them back
 	if v.StorageBase == "" {
-		return v, fmt.Errorf("cannot parse azure storage endpoint in blob URL: %q", blobURL)
+		return v, errorutil.Ensure(errorutil.MissingBlobEndpoint, fmt.Errorf("cannot parse azure storage endpoint in blob URL: %q", blobURL))
 	}
 
 	var ok bool
 	v.Container, v.Blob, ok = parseAzureContainerBlobNameFromPath(u.Path)
 	if !ok {
-		return v, fmt.Errorf("cannot extract Azure container/blob name from: %q", blobURL)
+		return v, errorutil.Ensure(errorutil.MissingBlobName, fmt.Errorf("cannot extract Azure container/blob name from: %q", blobURL))
 	}
 
 	return v, nil
