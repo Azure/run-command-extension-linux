@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/go-kit/kit/log"
 	"github.com/pkg/errors"
 )
@@ -23,23 +24,30 @@ type StatusItem struct {
 type Type string
 
 const (
-	StatusTransitioning Type = "transitioning"
-	StatusError         Type = "error"
-	StatusSuccess       Type = "success"
+	StatusTransitioning             Type = "transitioning"
+	StatusError                     Type = "error"
+	StatusSuccess                   Type = "success"
+	errorClarificationSubstatusName      = "ErrorClarification"
 )
 
 type Status struct {
+	Substatuses      []Substatus      `json:"substatus,omitempty"`
 	Operation        string           `json:"operation"`
 	Status           Type             `json:"status"`
 	FormattedMessage FormattedMessage `json:"formattedMessage"`
+}
+type Substatus struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Code   int    `json:"code"`
 }
 type FormattedMessage struct {
 	Lang    string `json:"lang"`
 	Message string `json:"message"`
 }
 
-func NewStatus(t Type, operation, message string) StatusReport {
-	return []StatusItem{
+func NewStatus(t Type, operation, message string, clarificationErrors ...error) StatusReport {
+	report := []StatusItem{
 		{
 			Version:      1.0,
 			TimestampUTC: time.Now().UTC().Format(time.RFC3339),
@@ -52,6 +60,17 @@ func NewStatus(t Type, operation, message string) StatusReport {
 			},
 		},
 	}
+	for _, err := range clarificationErrors {
+		if code, ok := errorutil.Find(err); ok {
+			report[0].Status.Substatuses = []Substatus{{
+				Name:   errorClarificationSubstatusName,
+				Status: string(StatusError),
+				Code:   code,
+			}}
+			break
+		}
+	}
+	return report
 }
 
 func (r StatusReport) marshal() ([]byte, error) {
@@ -89,12 +108,12 @@ func (r StatusReport) Save(statusFolder string, seqNum int) error {
 // status.
 //
 // If an error occurs reporting the status, it will be logged and returned.
-func reportStatus(ctx *log.Context, hEnv HandlerEnvironment, seqNum int, t Type, c cmd, msg string) error {
+func reportStatus(ctx *log.Context, hEnv HandlerEnvironment, seqNum int, t Type, c cmd, msg string, clarificationErrors ...error) error {
 	if !c.shouldReportStatus {
 		ctx.Log("status", "not reported for operation (by design)")
 		return nil
 	}
-	s := NewStatus(t, c.name, statusMsg(c, t, msg))
+	s := NewStatus(t, c.name, statusMsg(c, t, msg), clarificationErrors...)
 	if err := s.Save(hEnv.HandlerEnvironment.StatusFolder, seqNum); err != nil {
 		ctx.Log("event", "failed to save handler status", "error", err)
 		return errors.Wrap(err, "failed to save handler status")

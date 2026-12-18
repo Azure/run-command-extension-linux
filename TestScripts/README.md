@@ -34,7 +34,10 @@ Action and managed harnesses use different groups and registrations.
 
 1. Cross-compile the local Linux/amd64 extension with the manifest version and
    the Makefile's `netgo,osusergo`/CGO-disabled settings. Also compile covered
-   Linux Go test executables for all five first-party packages. Go dependencies
+   Linux Go test executables for all six first-party packages, including
+   `pkg/errorutil`. A first-party production-source snapshot preserves the package
+   layout so the clarification code-uniqueness unit test can inspect assignment
+   sites. Go dependencies
    come from the existing vendor directory; no Go installation on the VM is needed.
    Copied UTF-8/LF checksum fixtures are normalized back to LF after Windows
    `autocrlf` checkout; BOM bytes and intentional DOS/UTF-16 fixtures are preserved.
@@ -50,9 +53,11 @@ Action and managed harnesses use different groups and registrations.
    with the same exact-version XML/single-directory fallbacks as the managed
    harness. It rejects ambiguity, validates downloaded SHA-256 hashes, and
    atomically replaces the binary and shim with root-owned executable files.
-   Installed hashes are checked before guest tests and after action tests.
-6. Run batched short guest tests in that same CustomScript deployment, then
-   sequential action API tests. Action RunCommand permits only one operation
+   Installed hashes are checked before unit tests and after action tests.
+6. Run the Go unit tests in that same CustomScript deployment, then sequential
+   E2E tests through the action RunCommand API. Each different script/parameter
+   configuration is a separate API invocation processed by Azure and the VM
+   agent. The same VM is reused. Action RunCommand permits only one operation
    at a time; independent assertions are combined within each script.
 7. A final CustomScript deployment uploads results, Go coverage profiles,
    handler test output, extension statuses, and VM agent/handler logs. Downloads
@@ -76,7 +81,8 @@ wrappers without the adjacent bundled Python are explicitly rejected.
 
 ## Coverage and time bounds
 
-The action API tests cover root execution, working directory, arguments with
+The action API tests cover root execution, working directory, output-file
+permissions, arguments with
 spaces and literal shell metacharacters, UTF-8, stdout/stderr, nonzero script exits,
 subsequent recovery, output tailing, and empty-output isolation. Nonzero user
 script exits intentionally still report extension success in this product.
@@ -86,26 +92,24 @@ parameter value supplied to the API, not just PowerShell argument quoting.
 The tests use literal single quotes to preserve both spaces and dollar/semicolon
 characters in the generated shell preamble.
 
-Guest process-level tests execute the **same local extension binary** against
-fixture HandlerEnvironment/settings files. A private mount namespace binds a
-disposable agent directory, preventing lifecycle tests from deleting actual
-agent-managed data. Tests include:
+The E2E harness never creates or modifies handler settings, HandlerEnvironment
+files, sequence numbers, or status files, and never invokes the extension
+executable directly. Azure and the VM agent generate the actual extension
+configuration for every action invocation. CustomScript only installs/verifies
+the local bits, runs unit tests, and collects diagnostics.
 
-- Install/update/disable/uninstall and status shape.
-- Public/protected commands and CMS-encrypted protected settings.
-- Base64/gzip scripts, UTF-8 BOM/CRLF, UTF-16 LE/BE, and conversion opt-out.
-- The exact 256 KiB encoded-script boundary and rejection above it.
-- Single script downloads using loopback HTTP, protected/public settings, and
-  unchanged bytes when conversion is disabled.
-- Invalid configuration, duplicate/conflicting settings, malformed encoding.
-- Sequence-number fallback, idempotency, PID-file cleanup, interrupted-status
-  recovery, exact 4,096-byte tails for **each** stream, full-output file sizes,
-  and script/output file permissions.
+The action API does not expose arbitrary public/protected extension settings.
+Cases such as conflicting settings, schema errors, malformed encoded scripts,
+conversion flags, and individual clarification failures remain unit tests, not
+E2E coverage claims. The harness does not use direct extension-resource
+deployments or synthetic guest handler scenarios to exercise those cases.
 
-Existing Go tests supplement functional coverage with schema, downloads,
+Go unit tests supplement E2E coverage with schema, downloads,
 retry scheduling, preprocessing, sequences, status/log tailing, PID tracking,
-and telemetry. They run as unprivileged UID/GID 65534 so permission-denial tests
-remain meaningful; action/handler process tests run as root.
+telemetry, and error clarifications. These unit tests may use fixture settings
+and mock dependencies; their `go-*` results are separate from `action-*` E2E
+results. They run as unprivileged UID/GID 65534 so permission-denial tests
+remain meaningful; action scripts run as root.
 Per-package statement coverage and individual test results are
 saved; this is unit-test coverage, not instrumented action API coverage.
 The three legacy download tests requiring external endpoints/shared-key
@@ -117,8 +121,7 @@ extra artifacts, RunAs, append output blobs, and long timeout/reboot scenarios
 are not deployed or tested as action features.
 
 Each action API invocation has a ten-minute deadline. Go suites have 90-second
-test deadlines, guest process cases have 15-second deadlines, the batched handler
-suite has a three-minute deadline, and CustomScript has a ten-minute deadline.
+test deadlines, and CustomScript has a ten-minute deadline.
 Provisioning and resource deletion have 40-minute bounds and native operations
 print minute heartbeats. Timeouts fail explicitly rather than allowing another
 action operation to overlap an unfinished one.
@@ -135,12 +138,14 @@ revision. No product source is changed.
 Temporarily select groups while developing:
 
 ```powershell
-.\TestScripts\Test-RunCommand.ps1 -Test 'handler-*'
+.\TestScripts\Test-RunCommand.ps1 -Test 'action-*'
 .\TestScripts\Test-RunCommand.ps1 -Test 'go-*', 'action-*'
 ```
 
 The build, infrastructure, bootstrap, replacement, hash checks, and cleanup still
-run. Excluded tests are explicitly recorded as skipped. Use the default `-Test '*'`
+run. Excluded tests are explicitly recorded as skipped. Selectors that match no
+test group, including the removed `handler-*` group, are rejected before Azure
+resources are created. Use the default `-Test '*'`
 for final validation.
 
 Offline checks require no Azure resources:

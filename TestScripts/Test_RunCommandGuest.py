@@ -118,6 +118,62 @@ class GuestTests(unittest.TestCase):
         body.assert_not_called()
         self.assertEqual(report["results"][0]["State"], "Skipped")
 
+    def test_unit_test_runner_discovers_nested_packages(self):
+        root = self.root / "go-tests"
+        for package in ("main", "pkg/errorutil"):
+            directory = root / package
+            directory.mkdir(parents=True)
+            (directory / "tests").write_bytes(b"compiled unit tests")
+        report = {"results": [], "coverage": {}}
+        result = guest.subprocess.CompletedProcess(
+            [], 0, stdout="--- PASS: TestExample (0.00s)\ncoverage: 75.0% of statements\n")
+        with mock.patch.object(guest.os, "chown", create=True):
+            with mock.patch.object(guest.subprocess, "run", return_value=result) as run:
+                guest.run_go_tests(root, report, ["*"])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual({call.kwargs["cwd"] for call in run.call_args_list},
+                         {root / "main", root / "pkg/errorutil"})
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["user"], 65534)
+            self.assertEqual(call.kwargs["group"], 65534)
+        self.assertEqual(report["coverage"],
+                         {"main": "75.0% of statements", "errorutil": "75.0% of statements"})
+
+    def test_empty_unit_test_bundle_is_rejected(self):
+        with self.assertRaisesRegex(AssertionError, "No compiled Go unit tests"):
+            guest.run_go_tests(self.root, {"results": []}, ["*"])
+
+    def test_guest_runs_only_unit_tests_not_synthetic_handler_scenarios(self):
+        report_path = self.root / "report.json"
+        logs = self.root / "logs"
+        logs.mkdir()
+
+        def unit_tests(root, report, selectors):
+            self.assertTrue(root.is_dir())
+            self.assertEqual(selectors, ["go-*"])
+            report["results"].append({"Name": "go-main", "State": "Passed"})
+
+        with mock.patch.multiple(guest, REPORT=report_path, LOG_DIRECTORY=logs):
+            with mock.patch.object(guest, "verify") as verify:
+                with mock.patch.object(guest.zipfile, "ZipFile"):
+                    with mock.patch.object(guest, "run_go_tests", side_effect=unit_tests) as run:
+                        with mock.patch.object(guest.subprocess, "run") as process:
+                            guest.run_unit_tests({"tests": ["go-*"]})
+        verify.assert_called_once()
+        run.assert_called_once()
+        process.assert_not_called()
+        report = json.loads(report_path.read_text())
+        self.assertEqual([item["State"] for item in report["results"]], ["Passed", "Passed"])
+        self.assertFalse(list(self.root.rglob("*.settings")))
+        self.assertFalse(list(self.root.rglob("HandlerEnvironment.json")))
+
+    def test_synthetic_handler_action_is_no_longer_supported(self):
+        config_path = self.root / "config.json"
+        config_path.write_text("{}")
+        with mock.patch.object(guest.sys, "argv", ["guest", "handler-tests", str(config_path)]):
+            with self.assertRaisesRegex(ValueError, "Unknown guest action: handler-tests"):
+                guest.main()
+
     def test_collect_reports_missing_results_as_failure(self):
         report = self.root / "report.json"
         with mock.patch.multiple(guest, REPORT=report, DATA=self.agent / "data",

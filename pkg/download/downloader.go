@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/pkg/errors"
 )
 
@@ -39,16 +40,16 @@ var (
 func Download(d Downloader) (io.ReadCloser, error) {
 	req, err := d.GetRequest()
 	if err != nil {
-		return nil, errors.Wrapf(err, "failed to create the request")
+		return nil, errorutil.Ensure(errorutil.CreateDownloadRequest, errors.Wrapf(err, "failed to create the request"))
 	}
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, errors.Wrapf(err, "http request failed")
+		return nil, errorutil.Ensure(errorutil.DownloadRequest, errors.Wrapf(err, "http request failed"))
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: got=%d expected=%d", resp.StatusCode, http.StatusOK)
+		return nil, errorutil.Ensure(errorutil.DownloadHTTPStatus, fmt.Errorf("unexpected status code: got=%d expected=%d", resp.StatusCode, http.StatusOK))
 	}
 	return resp.Body, nil
 }

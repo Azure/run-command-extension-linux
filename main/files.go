@@ -9,11 +9,14 @@ import (
 
 	"github.com/Azure/run-command-extension-linux/pkg/blobutil"
 	"github.com/Azure/run-command-extension-linux/pkg/download"
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/Azure/run-command-extension-linux/pkg/preprocess"
 	"github.com/go-kit/kit/log"
 	"github.com/pkg/errors"
 	"os"
 )
+
+var renameProcessedFile = os.Rename
 
 // downloadAndProcessURL downloads using the specified downloader and saves it to the
 // specified existing directory, which must be the path to the saved file. Then
@@ -64,7 +67,7 @@ func getDownloader(fileURL string, storageAccountName, storageAccountKey string)
 func urlToFileName(fileURL string) (string, error) {
 	u, err := url.Parse(fileURL)
 	if err != nil {
-		return "", errors.Wrapf(err, "unable to parse URL: %q", fileURL)
+		return "", errorutil.Ensure(errorutil.InvalidFileURL, errors.Wrapf(err, "unable to parse URL: %q", fileURL))
 	}
 
 	s := strings.Split(u.Path, "/")
@@ -74,7 +77,7 @@ func urlToFileName(fileURL string) (string, error) {
 			return fn, nil
 		}
 	}
-	return "", fmt.Errorf("cannot extract file name from URL: %q", fileURL)
+	return "", errorutil.Ensure(errorutil.MissingURLFileName, fmt.Errorf("cannot extract file name from URL: %q", fileURL))
 }
 
 // postProcessFile determines if path is a script file based on heuristics
@@ -83,7 +86,7 @@ func urlToFileName(fileURL string) (string, error) {
 func postProcessFile(path string) error {
 	ok, err := preprocess.IsTextFile(path)
 	if err != nil {
-		return errors.Wrapf(err, "error determining if script file")
+		return errorutil.Ensure(errorutil.InspectScriptFile, errors.Wrapf(err, "error determining if script file"))
 	}
 	if !ok {
 		return nil
@@ -91,11 +94,11 @@ func postProcessFile(path string) error {
 
 	b, err := ioutil.ReadFile(path) // read the file into memory for processing
 	if err != nil {
-		return errors.Wrapf(err, "error reading file")
+		return errorutil.Ensure(errorutil.ReadScriptFile, errors.Wrapf(err, "error reading file"))
 	}
 	b = preprocess.RemoveBOM(b)
 	b = preprocess.Dos2Unix(b)
 
 	err = ioutil.WriteFile(path, b, 0)
-	return errors.Wrap(os.Rename(path, path), "error writing file")
+	return errorutil.Ensure(errorutil.PostprocessScriptFile, errors.Wrap(renameProcessedFile(path, path), "error writing file"))
 }

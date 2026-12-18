@@ -5,16 +5,17 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/go-kit/kit/log"
 	"github.com/pkg/errors"
 )
 
 var (
-	errStoragePartialCredentials = errors.New("both 'storageAccountName' and 'storageAccountKey' must be specified")
-	errCmdTooMany                = errors.New("'commandToExecute' was specified both in public and protected settings; it must be specified only once")
-	errScriptTooMany             = errors.New("'script' was specified both in public and protected settings; it must be specified only once")
-	errCmdAndScript              = errors.New("'commandToExecute' and 'script' were both specified, but only one is validate at a time")
-	errCmdMissing                = errors.New("'commandToExecute' is not specified")
+	errStoragePartialCredentials = errorutil.Ensure(errorutil.PartialStorageCredentials, errors.New("both 'storageAccountName' and 'storageAccountKey' must be specified"))
+	errCmdTooMany                = errorutil.Ensure(errorutil.DuplicateCommand, errors.New("'commandToExecute' was specified both in public and protected settings; it must be specified only once"))
+	errScriptTooMany             = errorutil.Ensure(errorutil.DuplicateScript, errors.New("'script' was specified both in public and protected settings; it must be specified only once"))
+	errCmdAndScript              = errorutil.Ensure(errorutil.CommandAndScript, errors.New("'commandToExecute' and 'script' were both specified, but only one is validate at a time"))
+	errCmdMissing                = errorutil.Ensure(errorutil.MissingCommand, errors.New("'commandToExecute' is not specified"))
 )
 
 // handlerSettings holds the configuration of the extension handler.
@@ -134,11 +135,11 @@ func readSettings(configFolder string, seqNum int) (pubSettingsJSON, protSetting
 func validateSettingsSchema(pubSettingsJSON, protSettingsJSON map[string]interface{}) error {
 	pubJSON, err := toJSON(pubSettingsJSON)
 	if err != nil {
-		return errors.Wrap(err, "failed to unmarshal public settings into json")
+		return errorutil.Ensure(errorutil.MarshalPublicSettings, errors.Wrap(err, "failed to unmarshal public settings into json"))
 	}
 	protJSON, err := toJSON(protSettingsJSON)
 	if err != nil {
-		return errors.Wrap(err, "failed to unmarshal protected settings into json")
+		return errorutil.Ensure(errorutil.MarshalProtectedSettings, errors.Wrap(err, "failed to unmarshal protected settings into json"))
 	}
 
 	if err := validatePublicSettings(pubJSON); err != nil {
