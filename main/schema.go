@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/pkg/errors"
 	"github.com/xeipuuv/gojsonschema"
 )
@@ -90,12 +91,12 @@ func validateObjectJSON(schema *gojsonschema.Schema, json string) error {
 	doc := gojsonschema.NewStringLoader(json)
 	res, err := schema.Validate(doc)
 	if err != nil {
-		return err
+		return errorutil.Ensure(errorutil.InvalidSettingsDocument, err)
 	}
 	if !res.Valid() {
 		for _, err := range res.Errors() {
 			// return with the first error
-			return fmt.Errorf("%s", err)
+			return errorutil.Ensure(errorutil.SettingsSchemaViolation, fmt.Errorf("%s", err))
 		}
 	}
 	return nil
@@ -104,7 +105,7 @@ func validateObjectJSON(schema *gojsonschema.Schema, json string) error {
 func validateSettingsObject(settingsType, schemaJSON, docJSON string) error {
 	schema, err := gojsonschema.NewSchema(gojsonschema.NewStringLoader(schemaJSON))
 	if err != nil {
-		return errors.Wrapf(err, "failed to load %s settings schema", settingsType)
+		return errorutil.Ensure(errorutil.LoadSettingsSchema, errors.Wrapf(err, "failed to load %s settings schema", settingsType))
 	}
 	if err := validateObjectJSON(schema, docJSON); err != nil {
 		return errors.Wrapf(err, "invalid %s settings JSON", settingsType)

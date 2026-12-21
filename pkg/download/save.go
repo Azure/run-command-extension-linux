@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/go-kit/kit/log"
 	"github.com/pkg/errors"
 )
@@ -19,7 +20,7 @@ const (
 func SaveTo(ctx *log.Context, d Downloader, dst string, mode os.FileMode) (int64, error) {
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, mode)
 	if err != nil {
-		return 0, errors.Wrap(err, "failed to open file for writing")
+		return 0, errorutil.Ensure(errorutil.CreateDownloadFile, errors.Wrap(err, "failed to open file for writing"))
 	}
 	defer f.Close()
 
@@ -30,5 +31,5 @@ func SaveTo(ctx *log.Context, d Downloader, dst string, mode os.FileMode) (int64
 	defer body.Close()
 
 	n, err := io.CopyBuffer(f, body, make([]byte, writeBufSize))
-	return n, errors.Wrapf(err, "failed to write to file: %s", dst)
+	return n, errorutil.Ensure(errorutil.WriteDownloadFile, errors.Wrapf(err, "failed to write to file: %s", dst))
 }

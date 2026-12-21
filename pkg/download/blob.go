@@ -6,6 +6,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/storage"
 	"github.com/Azure/run-command-extension-linux/pkg/blobutil"
+	"github.com/Azure/run-command-extension-linux/pkg/errorutil"
 	"github.com/pkg/errors"
 )
 
@@ -14,6 +15,8 @@ const (
 	// Shared Access Signature for the blob is valid.
 	blobSASDuration = time.Minute * 30
 )
+
+var blobSASURI = storage.BlobStorageClient.GetBlobSASURI
 
 type blobDownload struct {
 	accountName, accountKey string
@@ -34,14 +37,14 @@ func (b blobDownload) getURL() (string, error) {
 	cl, err := storage.NewClient(b.accountName, b.accountKey,
 		b.blob.StorageBase, storage.DefaultAPIVersion, true)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to initialize azure storage client")
+		return "", errorutil.Ensure(errorutil.StorageClient, errors.Wrap(err, "failed to initialize azure storage client"))
 	}
 
 	// get read-only
-	sasURL, err := cl.GetBlobService().GetBlobSASURI(b.blob.Container, b.blob.Blob,
+	sasURL, err := blobSASURI(cl.GetBlobService(), b.blob.Container, b.blob.Blob,
 		time.Now().UTC().Add(blobSASDuration), "r")
 	if err != nil {
-		return "", errors.Wrap(err, "failed to generate SAS key for blob")
+		return "", errorutil.Ensure(errorutil.StorageSAS, errors.Wrap(err, "failed to generate SAS key for blob"))
 	}
 	return sasURL, nil
 }

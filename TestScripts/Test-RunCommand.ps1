@@ -291,12 +291,15 @@ function Build-RunCommand {
                 (Join-Path $script:OutputDirectory 'run-command-extension'), '.\main') 'building the Linux extension'
             $testRoot = Join-Path $script:OutputDirectory 'go-tests'
             $null = New-Item -ItemType Directory $testRoot
-            foreach ($package in @('main', 'pkg\blobutil', 'pkg\download', 'pkg\preprocess', 'pkg\seqnum')) {
-                $name = Split-Path $package -Leaf
-                $directory = Join-Path $testRoot $name
-                $null = New-Item -ItemType Directory $directory
+            foreach ($package in @('main', 'pkg\blobutil', 'pkg\download', 'pkg\errorutil', 'pkg\preprocess', 'pkg\seqnum')) {
+                $directory = Join-Path $testRoot $package
+                $null = New-Item -ItemType Directory $directory -Force
                 $null = Invoke-Native go @('test', '-c', '-vet=off', '-mod=vendor', '-cover',
                     '-o', (Join-Path $directory 'tests'), ".\$package") "compiling Linux tests for $package"
+                # The clarification uniqueness test inspects first-party source assignment sites.
+                Get-ChildItem (Join-Path $RepositoryRoot $package) -File -Filter '*.go' |
+                    Where-Object { $_.Name -notlike '*_test.go' } |
+                    Copy-Item -Destination $directory
                 $fixtures = Join-Path $RepositoryRoot "$package\testdata"
                 if (Test-Path -LiteralPath $fixtures) {
                     Copy-Item -LiteralPath $fixtures -Destination $directory -Recurse
@@ -411,6 +414,21 @@ function Invoke-ActionRunCommand {
 function Assert-Contains {
     param([string] $Actual, [string] $Expected)
     if (-not $Actual.Contains($Expected)) { throw "Expected '$Expected' in output. Received: $Actual" }
+}
+
+function Assert-TestSelection {
+    param([string[]] $Selectors)
+    $names = @(
+        'go-main', 'go-blobutil', 'go-download', 'go-errorutil', 'go-preprocess', 'go-seqnum',
+        'action-basics-and-parameters', 'action-nonzero-exit',
+        'action-recovery-and-output-tail', 'action-empty-output'
+    )
+    if (-not $Selectors.Count) { throw 'At least one test selector is required.' }
+    foreach ($selector in $Selectors) {
+        if (-not @($names | Where-Object { $_ -like $selector }).Count) {
+            throw "Test selector '$selector' matches no tests. Use go-* for unit tests or action-* for E2E tests."
+        }
+    }
 }
 
 function Invoke-TestCase {
@@ -577,6 +595,7 @@ function Start-RunCommandValidation {
     $null = New-Item -ItemType Directory -Path $script:OutputDirectory, $script:PrivateDirectory
     $instance = $null; $lock = $null; $ownsGroup = $false; $failure = $null; $installed = $false; $collected = $false
     try {
+        Assert-TestSelection $Test
         foreach ($tool in @('go', 'az')) { $null = Get-Command $tool -ErrorAction Stop }
         $instance = Enter-ValidationInstance
         Build-RunCommand $repo
@@ -627,6 +646,8 @@ set -eu
 printf 'ACTION-CONTEXT uid=%s cwd=%s first=<%s> second=<%s>\n' "$(id -u)" "$PWD" "${1-}" "${2-}"
 test "$(id -u)" = 0
 case "$PWD" in /var/lib/waagent/run-command/download/*) ;; *) exit 31 ;; esac
+test "$(stat -c %a stdout)" = 600
+test "$(stat -c %a stderr)" = 600
 test "$1" = 'hello world'
 test "$2" = 'literal-$dollar;quoted'
 printf 'ACTION-ROOT-PARAMETERS-CWD-PASS\n'
