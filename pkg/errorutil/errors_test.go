@@ -86,7 +86,7 @@ func TestCodesHaveExactlyOneAssignmentSite(t *testing.T) {
 			return err
 		}
 		if info.IsDir() {
-			if info.Name() == "vendor" || info.Name() == ".git" {
+			if info.Name() == "vendor" || info.Name() == ".git" || info.Name() == "bin" {
 				return filepath.SkipDir
 			}
 			return nil
